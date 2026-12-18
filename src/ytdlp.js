@@ -1,10 +1,24 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { makeError, mapYtDlpError } from "./errors.js";
 
 const PYTHON =
   process.env.ACCESSHERE_PYTHON || (process.platform === "win32" ? "python" : "python3");
 
 const BASE = ["-m", "yt_dlp"];
+
+// YouTube serves JS challenges from datacenter IPs; yt-dlp solves them with
+// Node + yt-dlp-ejs when a runtime is enabled explicitly (only Deno is on by
+// default). Detect Node once and pass it through if this host has it.
+const JS_RUNTIME = (() => {
+  const bin = process.env.ACCESSHERE_JS_RUNTIME || "node";
+  try {
+    const probe = spawnSync(bin, ["--version"], { windowsHide: true, timeout: 5000 });
+    return probe.status === 0 ? bin : null;
+  } catch {
+    return null;
+  }
+})();
+const JS_ARGS = JS_RUNTIME ? ["--js-runtimes", JS_RUNTIME] : [];
 const IMAGE_EXT = new Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "bmp"]);
 const SKIP_EXT = new Set(["mhtml", "json", "txt", "vtt", "srt", "ttml", "dfxp"]);
 
@@ -254,6 +268,7 @@ export async function resolveMedia(url) {
     "1",
     "--playlist-items",
     "1-15",
+    ...JS_ARGS,
     url,
   ];
 
@@ -320,7 +335,7 @@ export async function resolveMedia(url) {
  * yt-dlp's output goes into the HTTP response as it arrives.
  */
 export function spawnDownload({ url, formatId }) {
-  const args = ["--quiet", "--no-warnings", "--no-progress", "--no-part", "-o", "-"];
+  const args = ["--quiet", "--no-warnings", "--no-progress", "--no-part", "-o", "-", ...JS_ARGS];
   if (formatId) args.push("-f", formatId);
   args.push("--concurrent-fragments", "4", "--no-playlist", url);
   return spawn(PYTHON, [...BASE, ...args], { windowsHide: true });

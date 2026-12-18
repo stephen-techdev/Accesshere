@@ -147,6 +147,8 @@ app.post("/api/resolve", rateLimit("resolve", 25, 10 * 60_000), async (req, res)
   }
 
   if (!result.ok) {
+    const detail = String(result.error?.detail || "").replace(/\s+/g, " ").slice(0, 260);
+    console.warn(`[resolve] ${result.error?.code}: ${detail || result.error?.title}`);
     return res.status(422).json({ ok: false, error: result.error, url: normalized.url });
   }
 

@@ -77,6 +77,13 @@ export const ERROR = {
       "Retry in a minute. If it persists, this server's IP is flagged - run Accesshere from a residential connection.",
     retry: true,
   },
+  SOURCE_BLOCKED: {
+    title: "The platform rejected this server's IP",
+    reason:
+      "The extractor tried every player client and got no usable player response - YouTube does this to anonymous requests from datacenter IP ranges.",
+    hint:
+      "This is a block on the server's network address, not on your link. Run Accesshere from a different host or region, or a residential connection.",
+  },
   RATE_LIMITED: {
     title: "The platform is rate-limiting this server",
     reason: "Too many requests came from this IP in a short window and the platform pushed back.",
@@ -173,6 +180,7 @@ export function makeError(code, detail) {
 /** Ordered pattern -> code. First match wins, so put specific ones first. */
 const PATTERNS = [
   [/sign in to confirm|confirm you.?re not a bot|not a bot|po.?token|captcha/i, "BOT_CHECK"],
+  [/failed to extract any player response|no player response/i, "SOURCE_BLOCKED"],
   [/this video is private|private video|account is private|is a private account/i, "PRIVATE"],
   [/members-only|join this channel|channel membership|subscriber/i, "MEMBERS_ONLY"],
   [/age.?restricted|inappropriate for some users|confirm your age/i, "AGE_RESTRICTED"],
