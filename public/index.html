@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#070a12" />
+  <meta name="description" content="Accesshere — paste a public post link, pick a quality, get the file. Streams straight to your device; nothing is stored." />
+  <title>Accesshere — paste a link, take the file</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235eead4'/%3E%3Cstop offset='1' stop-color='%23818cf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='%23070a12'/%3E%3Cpath d='M16 6v13m0 0 5-5m-5 5-5-5M8 23h16' stroke='url(%23g)' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-glow glow-a"></div>
+    <div class="bg-glow glow-b"></div>
+    <div class="bg-noise"></div>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Accesshere home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v11" /><path d="m7.5 10 4.5 4.5L16.5 10" /><path d="M5 20h14" />
+        </svg>
+      </span>
+      <span class="brand-name">Access<b>here</b></span>
+    </a>
+
+    <div class="top-right">
+      <span class="pill pill-ok" id="storagePill" title="The server proxies the stream. It does not write media to disk.">
+        <i class="dot"></i> Nothing stored
+      </span>
+      <span class="pill pill-quiet" id="enginePill" title="Checking engine…">engine…</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow"><span>paste</span><i>·</i><span>choose quality</span><i>·</i><span>download</span></p>
+      <h1>Paste any link.<br /><span class="grad">Take the file.</span></h1>
+      <p class="sub">
+        Accesshere reads <strong>public</strong> posts from Instagram, TikTok, YouTube, Facebook, X,
+        Reddit and 1,000+ more, then streams the exact file to your device. No account. No storage. No upload folder.
+      </p>
+
+      <form id="linkForm" class="composer" autocomplete="off" novalidate>
+        <label class="sr-only" for="urlInput">Media link</label>
+        <div class="input-shell" id="inputShell">
+          <span class="ico-link" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+              <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+            </svg>
+          </span>
+          <input id="urlInput" name="url" type="text" inputmode="url" enterkeyhint="go"
+                 placeholder="Paste a reel, video, post or image link…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button type="button" class="btn-ghost" id="pasteBtn">Paste</button>
+        </div>
+        <button type="submit" class="btn-cta" id="goBtn">
+          <span class="btn-label">Get file</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14" /><path d="m13 6 6 6-6 6" />
+          </svg>
+        </button>
+      </form>
+
+      <div class="detect-row">
+        <div class="platforms" id="platforms" aria-hidden="true">
+          <span data-p="instagram">Instagram</span>
+          <span data-p="tiktok">TikTok</span>
+          <span data-p="youtube">YouTube</span>
+          <span data-p="facebook">Facebook</span>
+          <span data-p="x">X</span>
+          <span data-p="reddit">Reddit</span>
+          <span data-p="pinterest">Pinterest</span>
+          <span data-p="vimeo">Vimeo</span>
+          <span data-p="soundcloud">SoundCloud</span>
+          <span class="more">+1000</span>
+        </div>
+        <span class="detected" id="detected" hidden></span>
+      </div>
+    </section>
+
+    <!-- Result / loading / error -->
+    <section id="stage" class="stage" aria-live="polite"></section>
+
+    <!-- Local file: the storage part a browser can actually do -->
+    <section class="card local" id="localCard">
+      <div class="local-head">
+        <div>
+          <h2><span class="h-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" /></svg>
+          </span>Already on your phone or PC?</h2>
+          <p class="muted">
+            Pick a file to get an instant download link. It stays on your device — 0 bytes are uploaded.
+            <span class="tip" title="A website cannot read file paths. Browsers only expose files you explicitly choose.">Why can't I paste a file path?</span>
+          </p>
+        </div>
+        <span class="pill pill-quiet">local only</span>
+      </div>
+
+      <div class="drop" id="dropZone" tabindex="0" role="button" aria-label="Choose or drop files">
+        <input type="file" id="fileInput" multiple hidden />
+        <div class="drop-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+        </div>
+        <p><strong>Drop files here</strong> or <span class="linkish">browse your device</span></p>
+        <small>Photos, videos, documents — anything. Nothing leaves this tab.</small>
+      </div>
+
+      <div class="local-files" id="localFiles"></div>
+    </section>
+
+    <!-- Recent -->
+    <section class="recent" id="recentWrap" hidden>
+      <div class="recent-head">
+        <h2>Recent links</h2>
+        <button type="button" class="linkish" id="clearRecent">Clear</button>
+      </div>
+      <div class="recent-list" id="recentList"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div>
+      <span class="brand-name small">Access<b>here</b></span>
+      <span class="muted"> · public content only · streams through, never saved on the server</span>
+    </div>
+    <div class="muted" id="footEngine">engine: —</div>
+  </footer>
+
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
