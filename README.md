@@ -57,6 +57,8 @@ Errors have the shape:
 
 ### Vercel — interface works, link downloads do not
 
+Live deployment: <https://accesshere-stephen08.vercel.app> (UI + real error reasons only).
+
 This repository includes `vercel.json` and `api/[...all].js`, so `vercel --prod` deploys the UI and API. **Vercel cannot run the downloader** because:
 
 1. Serverless functions use Node, where the Python `yt-dlp` engine is not installed and cannot be bundled per request.

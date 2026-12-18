@@ -32,94 +32,111 @@ async function resolve(url) {
   return { status: r.status, ok: Boolean(j?.ok), error: j?.error, data: j?.data };
 }
 
-console.log(`\nAccesshere smoke test -> ${BASE}\n`);
+function summary() {
+  const failed = results.filter((x) => !x).length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed\n`);
+  process.exitCode = failed ? 1 : 0;
+}
 
-/* 1. server up */
-try {
-  const s = await (await fetch(`${BASE}/api/status`)).json();
-  check("status responds", s.ok === true, `deployment=${s.deployment} yt-dlp=${s.engine?.ytdlp ?? "missing"}`);
+async function main() {
+  console.log(`\nAccesshere smoke test -> ${BASE}\n`);
+
+  /* 1. server up */
+  let s;
+  try {
+    s = await (await fetch(`${BASE}/api/status`)).json();
+    check("status responds", s.ok === true, `deployment=${s.deployment} yt-dlp=${s.engine?.ytdlp ?? "missing"}`);
+  } catch (err) {
+    console.error(`Cannot reach ${BASE}: ${err.message}`);
+    process.exitCode = 1;
+    return;
+  }
+
   if (s.deployment === "vercel") {
     console.log("\nThis is the Vercel deployment: link downloads are expected to be refused with DEPLOY_UNSUPPORTED.");
     const v = await resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-    check("vercel returns explicit DEPLOY_UNSUPPORTED", v.status === 422 && v.error?.code === "DEPLOY_UNSUPPORTED");
-    process.exit(results.every(Boolean) ? 0 : 1);
+    check("vercel returns explicit DEPLOY_UNSUPPORTED", v.status === 422 && v.error?.code === "DEPLOY_UNSUPPORTED", v.error?.title);
+    const html = await (await fetch(`${BASE}/`)).text();
+    check("interface loads on vercel", html.includes("Accesshere") && html.includes("/app.js"));
+    return summary();
   }
+
   check("extractor installed", Boolean(s.engine?.ytdlp), s.engine?.ytdlp || "run: python -m pip install -U yt-dlp");
-} catch (err) {
-  console.error(`Cannot reach ${BASE}: ${err.message}`);
-  process.exit(1);
-}
 
-/* 2. input validation */
-{
-  const { r, j } = await post("/api/resolve", {});
-  check("empty body -> NO_URL", r.status === 400 && j?.error?.code === "NO_URL", j?.error?.title);
-}
-{
-  const v = await resolve("not a url");
-  check("garbage -> INVALID_URL", v.status === 422 && v.error?.code === "INVALID_URL", v.error?.title);
-}
-{
-  const v = await resolve("http://localhost:8080/private");
-  check("localhost blocked", v.status === 422 && v.error?.code === "BLOCKED_HOST", v.error?.title);
-}
-{
-  const v = await resolve("http://127.0.0.1:3111/api/status");
-  check("127.0.0.1 blocked", v.status === 422 && v.error?.code === "BLOCKED_HOST", v.error?.title);
-}
-
-/* 3. unsupported + removed */
-{
-  const v = await resolve("https://www.google.com/");
-  check("unsupported site -> real reason", v.status === 422 && v.error?.code === "UNSUPPORTED", `${v.error?.code}: ${v.error?.title}`);
-}
-{
-  const v = await resolve("https://www.youtube.com/watch?v=aaaaaaaaaaa");
-  check("dead video -> REMOVED reason", v.status === 422 && v.error?.code === "REMOVED", `${v.error?.code}: ${v.error?.title}`);
-}
-
-/* 4. token security */
-{
-  const r = await fetch(`${BASE}/api/download?t=forged.token`);
-  const j = await r.json().catch(() => null);
-  check("forged token rejected", r.status === 403 && j?.error?.code === "BAD_TOKEN", j?.error?.title);
-}
-
-/* 5. live resolve + probe + real streaming download */
-{
-  const v = await resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-  const item = v.data?.items?.[0];
-  const opts = item?.options || [];
-  check("real link resolves", v.ok && opts.length > 0, `${opts.length} options · muxed=${item?.muxedAvailable}`);
-  check("one option is recommended", opts.filter((o) => o.recommended).length === 1, opts.find((o) => o.recommended)?.label);
-  check("every option carries a signed token", opts.every((o) => typeof o.token === "string" && o.token.includes(".")));
-
-  const smallest = [...opts].sort((a, b) => (a.sizeBytes || Infinity) - (b.sizeBytes || Infinity))[0];
-  check("audio track exists on YouTube", opts.some((o) => o.kind === "audio"));
-
-  const probe = await fetch(`${BASE}/api/download?t=${encodeURIComponent(smallest.token)}&check=1`);
-  const probeJson = await probe.json().catch(() => null);
-  check("probe confirms stream", probe.ok && probeJson?.ok === true, probeJson?.filename);
-
-  const dl = await fetch(`${BASE}/api/download?t=${encodeURIComponent(smallest.token)}`);
-  const cd = dl.headers.get("content-disposition") || "";
-  const buf = Buffer.from(await dl.arrayBuffer());
-  check("download streams attachment", dl.ok && cd.startsWith("attachment;") && cd.includes("filename*="), `${buf.length} bytes`);
-  check("download is not stored by server", dl.headers.get("x-accesshere-storage") === "none");
-  if (smallest.sizeBytes) {
-    const diff = Math.abs(buf.length - smallest.sizeBytes);
-    check("bytes match reported size", diff <= Math.max(4096, smallest.sizeBytes * 0.02), `${buf.length} vs ${smallest.sizeBytes} (diff ${diff})`);
+  /* 2. input validation */
+  {
+    const { r, j } = await post("/api/resolve", {});
+    check("empty body -> NO_URL", r.status === 400 && j?.error?.code === "NO_URL", j?.error?.title);
   }
+  {
+    const v = await resolve("not a url");
+    check("garbage -> INVALID_URL", v.status === 422 && v.error?.code === "INVALID_URL", v.error?.title);
+  }
+  {
+    const v = await resolve("http://localhost:8080/private");
+    check("localhost blocked", v.status === 422 && v.error?.code === "BLOCKED_HOST", v.error?.title);
+  }
+  {
+    const v = await resolve("http://127.0.0.1:3111/api/status");
+    check("127.0.0.1 blocked", v.status === 422 && v.error?.code === "BLOCKED_HOST", v.error?.title);
+  }
+
+  /* 3. unsupported + removed */
+  {
+    const v = await resolve("https://www.google.com/");
+    check("unsupported site -> real reason", v.status === 422 && v.error?.code === "UNSUPPORTED", `${v.error?.code}: ${v.error?.title}`);
+  }
+  {
+    const v = await resolve("https://www.youtube.com/watch?v=aaaaaaaaaaa");
+    check("dead video -> REMOVED reason", v.status === 422 && v.error?.code === "REMOVED", `${v.error?.code}: ${v.error?.title}`);
+  }
+
+  /* 4. token security */
+  {
+    const r = await fetch(`${BASE}/api/download?t=forged.token`);
+    const j = await r.json().catch(() => null);
+    check("forged token rejected", r.status === 403 && j?.error?.code === "BAD_TOKEN", j?.error?.title);
+  }
+
+  /* 5. live resolve + probe + real streaming download */
+  {
+    const v = await resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    const item = v.data?.items?.[0];
+    const opts = item?.options || [];
+    check("real link resolves", v.ok && opts.length > 0, `${opts.length} options · muxed=${item?.muxedAvailable}`);
+    check("one option is recommended", opts.filter((o) => o.recommended).length === 1, opts.find((o) => o.recommended)?.label);
+    check("every option carries a signed token", opts.every((o) => typeof o.token === "string" && o.token.includes(".")));
+
+    const smallest = [...opts].sort((a, b) => (a.sizeBytes || Infinity) - (b.sizeBytes || Infinity))[0];
+    check("audio track exists on YouTube", opts.some((o) => o.kind === "audio"));
+
+    const probe = await fetch(`${BASE}/api/download?t=${encodeURIComponent(smallest.token)}&check=1`);
+    const probeJson = await probe.json().catch(() => null);
+    check("probe confirms stream", probe.ok && probeJson?.ok === true, probeJson?.filename);
+
+    const dl = await fetch(`${BASE}/api/download?t=${encodeURIComponent(smallest.token)}`);
+    const cd = dl.headers.get("content-disposition") || "";
+    const buf = Buffer.from(await dl.arrayBuffer());
+    check("download streams attachment", dl.ok && cd.startsWith("attachment;") && cd.includes("filename*="), `${buf.length} bytes`);
+    check("download is not stored by server", dl.headers.get("x-accesshere-storage") === "none");
+    if (smallest.sizeBytes) {
+      const diff = Math.abs(buf.length - smallest.sizeBytes);
+      check("bytes match reported size", diff <= Math.max(4096, smallest.sizeBytes * 0.02), `${buf.length} vs ${smallest.sizeBytes} (diff ${diff})`);
+    }
+  }
+
+  /* 6. interface served */
+  {
+    const html = await (await fetch(`${BASE}/`)).text();
+    check("interface loads", html.includes("Accesshere") && html.includes("/app.js"));
+    const js = await fetch(`${BASE}/app.js`);
+    check("app.js served", js.ok && (js.headers.get("content-type") || "").includes("javascript"));
+  }
+
+  summary();
 }
 
-/* 6. interface served */
-{
-  const html = await (await fetch(`${BASE}/`)).text();
-  check("interface loads", html.includes("Accesshere") && html.includes("/app.js"));
-  const js = await fetch(`${BASE}/app.js`);
-  check("app.js served", js.ok && (js.headers.get("content-type") || "").includes("javascript"));
-}
-
-const failed = results.filter((x) => !x).length;
-console.log(`\n${results.length - failed}/${results.length} checks passed\n`);
-process.exit(failed ? 1 : 0);
+main().catch((err) => {
+  console.error(`Smoke test crashed: ${err?.message || err}`);
+  process.exitCode = 1;
+});
