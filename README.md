@@ -90,11 +90,16 @@ The image installs `yt-dlp[default]` (includes `yt-dlp-ejs`) and yt-dlp is
 given `--js-runtimes node` so it can solve YouTube's JS challenges. The API
 sends open CORS headers so the Vercel frontend can call it from the browser.
 
+HLS formats (e.g. SoundCloud) stream through ffmpeg to stdout as MPEG-TS
+(`.ts`), so no fragment touches disk on hosts that have ffmpeg. Without ffmpeg
+the native HLS downloader runs in a private temp folder that is removed after
+the request.
+
 **Known host limitation:** Render's free datacenter IPs are rejected by
 YouTube (`SOURCE_BLOCKED` — every player response is refused), and free
 instances sleep after inactivity so the first request can take up to a minute
-to wake. SoundCloud-style HLS streams are being moved to an ffmpeg-backed
-path that never writes fragments to disk.
+to wake. Other platforms may work or be blocked depending on their own
+datacenter-IP policies.
 
 ## Notes
 

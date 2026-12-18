@@ -139,7 +139,9 @@ async function main() {
       const buf = Buffer.from(await dl.arrayBuffer());
       check("download streams attachment", dl.ok && cd.startsWith("attachment;") && cd.includes("filename*="), `${buf.length} bytes`);
       check("download is not stored by server", dl.headers.get("x-accesshere-storage") === "none");
-      if (smallest.sizeBytes) {
+      if (smallest.hls) {
+        check("HLS streams through ffmpeg (MPEG-TS)", buf.length > 10_000 && buf[0] === 0x47, `${buf.length} bytes, ext=${smallest.ext}`);
+      } else if (smallest.sizeBytes) {
         const diff = Math.abs(buf.length - smallest.sizeBytes);
         check("bytes match reported size", diff <= Math.max(4096, smallest.sizeBytes * 0.02), `${buf.length} vs ${smallest.sizeBytes} (diff ${diff})`);
       }
