@@ -4,6 +4,10 @@
 (() => {
   "use strict";
 
+  // Base URL of the backend API. Empty on the Node host (same origin);
+  // the Render backend when this interface is served statically from Vercel.
+  const API = String(window.ACCESSHERE_API || "").replace(/\/+$/, "");
+
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
@@ -120,7 +124,7 @@
 
   async function loadStatus() {
     try {
-      const r = await fetch("/api/status", { cache: "no-store" });
+      const r = await fetch(`${API}/api/status`, { cache: "no-store" });
       const j = await r.json();
       const e = j.engine || {};
       if (e.ytdlp) {
@@ -329,7 +333,7 @@
     stage.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
     try {
-      const res = await fetch("/api/resolve", {
+      const res = await fetch(`${API}/api/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
@@ -351,8 +355,10 @@
         {
           code: "OFFLINE",
           title: "Cannot reach Accesshere",
-          reason: "The page loaded but the local server is no longer responding.",
-          hint: "Make sure `npm start` is still running, then retry.",
+          reason: API
+            ? "The downloader backend is not responding. Free instances sleep after inactivity, so the first request can take up to a minute."
+            : "The page loaded but the local server is no longer responding.",
+          hint: API ? "Wait a few seconds and hit Retry." : "Make sure `npm start` is still running, then retry.",
           retry: true,
         },
         url,
@@ -371,7 +377,7 @@
       frame.style.display = "none";
       document.body.appendChild(frame);
     }
-    frame.src = `/api/download?t=${encodeURIComponent(token)}`;
+    frame.src = `${API}/api/download?t=${encodeURIComponent(token)}`;
     setTimeout(() => {
       // let the browser pick up the response, then clear the frame
       try { frame.src = "about:blank"; } catch {}
@@ -387,7 +393,7 @@
     try {
       // Probe first: the server only answers OK once the first byte of the
       // real file is flowing. If the extractor refuses, we can show the reason.
-      const res = await fetch(`/api/download?t=${encodeURIComponent(token)}&check=1`, { cache: "no-store" });
+      const res = await fetch(`${API}/api/download?t=${encodeURIComponent(token)}&check=1`, { cache: "no-store" });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) {
         const error = json?.error;
@@ -434,7 +440,7 @@
 
     const preview = e.target.closest("[data-preview]");
     if (preview) {
-      window.open(`/api/download?t=${encodeURIComponent(preview.dataset.preview)}&inline=1`, "_blank", "noopener");
+      window.open(`${API}/api/download?t=${encodeURIComponent(preview.dataset.preview)}&inline=1`, "_blank", "noopener");
       return;
     }
 

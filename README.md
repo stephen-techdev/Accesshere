@@ -55,28 +55,46 @@ Errors have the shape:
 
 ## Deploy
 
-### Vercel — interface works, link downloads do not
+### Vercel — static frontend (wired to the Render backend)
 
-Live deployment: <https://accesshere-stephen08.vercel.app> (UI + real error reasons only).
+Live frontend: <https://accesshere-stephen08.vercel.app>
 
-This repository includes `vercel.json` and `api/[...all].js`, so `vercel --prod` deploys the UI and API. **Vercel cannot run the downloader** because:
+Vercel hosts only the static interface (`public/`). `public/config.js` points the
+browser at the full Node backend (<https://accesshere.onrender.com>) whenever
+the page is served from a `*.vercel.app` host, so paste-a-link downloads work
+from the Vercel URL as well. On every other host the API stays same-origin.
+
+Vercel's own serverless functions **cannot** run the downloader:
 
 1. Serverless functions use Node, where the Python `yt-dlp` engine is not installed and cannot be bundled per request.
 2. Vercel caps function responses at **4.5 MB**, far below any video file.
 3. Datacenter IPs are routinely blocked by YouTube/Instagram bot checks.
 
-On Vercel, the API answers with error code `DEPLOY_UNSUPPORTED` explaining this, the interface still loads and the local-file tool still works.
+Direct calls to `/api/*` on Vercel therefore still answer with error code
+`DEPLOY_UNSUPPORTED`, explaining why. The interface itself and the local-file
+tool work there regardless.
 
-### Any long-running host (recommended for actual downloads)
+### Docker backend on Render (streams downloads)
 
-Use the included `Dockerfile` on Render, Railway, Fly.io, or a VPS:
+Live backend: <https://accesshere.onrender.com>
+
+The included `Dockerfile` runs the full Node + yt-dlp + ffmpeg stack on Render
+(free plan, Singapore) or any long-running host:
 
 ```bash
 docker build -t accesshere .
 docker run -p 3000:3000 accesshere
 ```
 
-The image bundles Python 3, yt-dlp and ffmpeg.
+The image installs `yt-dlp[default]` (includes `yt-dlp-ejs`) and yt-dlp is
+given `--js-runtimes node` so it can solve YouTube's JS challenges. The API
+sends open CORS headers so the Vercel frontend can call it from the browser.
+
+**Known host limitation:** Render's free datacenter IPs are rejected by
+YouTube (`SOURCE_BLOCKED` — every player response is refused), and free
+instances sleep after inactivity so the first request can take up to a minute
+to wake. SoundCloud-style HLS streams are being moved to an ffmpeg-backed
+path that never writes fragments to disk.
 
 ## Notes
 

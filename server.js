@@ -12,6 +12,19 @@ const isVercel = Boolean(process.env.VERCEL);
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
+
+// The interface can be hosted on another origin (the Vercel frontend calls
+// this Node backend on Render). The API is public and every download link is
+// signed, so open CORS is safe and keeps browser fetches working.
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Max-Age", "86400");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
 app.use(express.json({ limit: "16kb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "1h", etag: true }));
 
