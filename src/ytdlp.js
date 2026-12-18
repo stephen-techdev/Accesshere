@@ -1,4 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { makeError, mapYtDlpError } from "./errors.js";
 
 const PYTHON =
@@ -109,7 +112,7 @@ function pickThumbnail(info) {
  * Only single-file formats are offered: that is what lets us stream
  * without ever writing to disk.
  */
-function buildOptions(info) {
+function buildOptions(info, hasFfmpeg = false) {
   const formats = Array.isArray(info.formats) ? info.formats.filter(Boolean) : [];
   const title = safeName(info.title || info.id || "media");
   const best = new Map();
@@ -156,7 +159,12 @@ function buildOptions(info) {
       label = height && width ? `Image · ${width}×${height}` : "Image";
     }
 
-    const ext = f.ext || (kind === "audio" ? "m4a" : kind === "image" ? "jpg" : "mp4");
+    const rawProtocol = String(f.protocol || "");
+    const isHls = /m3u8|hls/i.test(rawProtocol);
+    const rawExt = f.ext || (kind === "audio" ? "m4a" : kind === "image" ? "jpg" : "mp4");
+    // ffmpeg pipes HLS to stdout as MPEG-TS (nothing touches disk), so the
+    // offered file is a .ts container. Native HLS keeps the original container.
+    const ext = isHls && hasFfmpeg && kind !== "image" ? "ts" : rawExt;
     const suffix =
       kind === "video" ? quality || "video" : kind === "audio" ? (bitrate ? `${Math.round(bitrate)}kbps` : "audio") : "image";
     const silentVideo = kind === "video" && !hasAudio;
@@ -179,7 +187,8 @@ function buildOptions(info) {
         sizeLabel: formatBytes(sizeBytes),
         note,
         filename,
-        protocol: f.protocol || null,
+        protocol: rawProtocol || null,
+        hls: isHls,
       },
       (sizeBytes || 0) + (Number(f.tbr) || 0) * 1000,
     );
@@ -208,6 +217,7 @@ function buildOptions(info) {
       note: null,
       filename: `${safeName(info.title || "file")}.${ext}`,
       protocol: null,
+      hls: false,
     });
   }
 
@@ -273,6 +283,7 @@ export async function resolveMedia(url) {
   ];
 
   const { code, stdout, stderr, timedOut, spawnError } = await run(args, 80000);
+  const hasFfmpeg = Boolean((await engineInfo()).ffmpeg);
 
   if (spawnError && /ENOENT/.test(String(spawnError.message))) {
     return { ok: false, error: makeError("ENGINE_MISSING", spawnError.message) };
@@ -293,7 +304,7 @@ export async function resolveMedia(url) {
     const entries = info.entries.filter(Boolean).slice(0, 15);
     const items = [];
     for (const entry of entries) {
-      const options = buildOptions(entry);
+      const options = buildOptions(entry, hasFfmpeg);
       if (options.length) items.push(itemFrom(entry, options));
     }
     if (!items.length) return { ok: false, error: makeError("NO_MEDIA") };
@@ -310,7 +321,7 @@ export async function resolveMedia(url) {
     };
   }
 
-  const options = buildOptions(info);
+  const options = buildOptions(info, hasFfmpeg);
   if (!options.length) return { ok: false, error: makeError("NO_MEDIA") };
 
   return {
@@ -334,11 +345,40 @@ export async function resolveMedia(url) {
  * Spawn a download straight to stdout. Nothing is written to disk:
  * yt-dlp's output goes into the HTTP response as it arrives.
  */
-export function spawnDownload({ url, formatId }) {
+export function spawnDownload({ url, formatId, hls = false, ffmpeg = false }) {
   const args = ["--quiet", "--no-warnings", "--no-progress", "--no-part", "-o", "-", ...JS_ARGS];
+  let cwd;
+  let tmpDir = null;
+
+  if (hls) {
+    if (ffmpeg) {
+      // ffmpeg reads the HLS manifest and pipes the stream straight to stdout,
+      // so no fragment ever touches the disk.
+      args.push("--downloader", "m3u8:ffmpeg");
+    } else {
+      // Native HLS writes one short-lived fragment at a time in the working
+      // directory; point it at a private OS temp folder and remove it after.
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "accesshere-hls-"));
+      cwd = tmpDir;
+    }
+  }
+
   if (formatId) args.push("-f", formatId);
   args.push("--concurrent-fragments", "4", "--no-playlist", url);
-  return spawn(PYTHON, [...BASE, ...args], { windowsHide: true });
+
+  const child = spawn(PYTHON, [...BASE, ...args], { windowsHide: true, cwd });
+
+  if (tmpDir) {
+    const cleanup = () => {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    };
+    child.once("close", cleanup);
+    child.once("error", cleanup);
+  }
+
+  return child;
 }
 
 let cachedEngine = null;

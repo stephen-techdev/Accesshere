@@ -177,6 +177,7 @@ app.post("/api/resolve", rateLimit("resolve", 25, 10 * 60_000), async (req, res)
         e: opt.ext,
         n: opt.filename,
         k: opt.kind,
+        h: opt.hls ? 1 : 0,
       }),
     })),
   }));
@@ -217,7 +218,7 @@ function contentDisposition(filename, inline) {
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-app.get("/api/download", rateLimit("download", 60, 10 * 60_000), (req, res) => {
+app.get("/api/download", rateLimit("download", 60, 10 * 60_000), async (req, res) => {
   if (isVercel) return res.status(422).json({ ok: false, error: makeError("DEPLOY_UNSUPPORTED") });
 
   const payload = verifyToken(req.query.t);
@@ -229,10 +230,16 @@ app.get("/api/download", rateLimit("download", 60, 10 * 60_000), (req, res) => {
   const ext = String(payload.e || "mp4").toLowerCase();
   const filename = String(payload.n || `accesshere.${ext}`);
   const inline = req.query.inline === "1";
+  const engine = await engineInfo();
 
   let child;
   try {
-    child = spawnDownload({ url: payload.u, formatId: payload.f });
+    child = spawnDownload({
+      url: payload.u,
+      formatId: payload.f,
+      hls: Boolean(payload.h),
+      ffmpeg: Boolean(engine.ffmpeg),
+    });
   } catch (err) {
     return res.status(500).json({ ok: false, error: makeError("ENGINE_MISSING", err?.message) });
   }
