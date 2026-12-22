@@ -52,12 +52,31 @@ async function main() {
     return;
   }
 
+  /* 1b. interface */
+  {
+    const html = await (await fetch(`${BASE}/`)).text();
+    check("interface loads", html.includes("Accesshere") && html.includes("/app.js"));
+    check(
+      "local-file feature removed from interface",
+      !/localCard|Already on your phone|fileInput|dropZone|local-files/i.test(html),
+    );
+    const jsRes = await fetch(`${BASE}/app.js`);
+    const js = await jsRes.text();
+    check("app.js served", jsRes.ok && (jsRes.headers.get("content-type") || "").includes("javascript"));
+    check(
+      "app has no local-file handlers",
+      !/createObjectURL|FileReader|dropZone|fileInput|addLocalFiles/.test(js),
+    );
+    check(
+      "interface offers video / audio / post downloads",
+      /Download Video/.test(js) && /Download Audio/.test(js) && /Download Post/.test(js),
+    );
+  }
+
   if (s.deployment === "vercel") {
     console.log("\nThis is the Vercel deployment: link downloads are expected to be refused with DEPLOY_UNSUPPORTED.");
     const v = await resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     check("vercel returns explicit DEPLOY_UNSUPPORTED", v.status === 422 && v.error?.code === "DEPLOY_UNSUPPORTED", v.error?.title);
-    const html = await (await fetch(`${BASE}/`)).text();
-    check("interface loads on vercel", html.includes("Accesshere") && html.includes("/app.js"));
     return summary();
   }
 
@@ -123,8 +142,30 @@ async function main() {
     );
 
     if (v.ok && opts.length > 0) {
+      const cats = item.categories || {};
       check("one option is recommended", opts.filter((o) => o.recommended).length === 1, opts.find((o) => o.recommended)?.label);
       check("every option carries a signed token", opts.every((o) => typeof o.token === "string" && o.token.includes(".")));
+      check(
+        "all three download categories are exposed",
+        ["video", "audio", "post"].every(
+          (k) =>
+            cats[k] &&
+            typeof cats[k].available === "boolean" &&
+            (cats[k].available || (typeof cats[k].reason === "string" && cats[k].reason.length > 5)),
+        ),
+        `video=${cats.video?.available} audio=${cats.audio?.available} post=${cats.post?.available}`,
+      );
+      check(
+        "categories match returned option kinds",
+        ["video", "audio", "post"].every((k) => {
+          const kind = k === "post" ? "image" : k;
+          return cats[k]?.available === opts.some((o) => o.kind === kind);
+        }),
+      );
+      check(
+        "direct CDN URLs are not exposed",
+        opts.every((o) => !("directUrl" in o) && !("directHeaders" in o)),
+      );
 
       const smallest = [...opts].sort((a, b) => (a.sizeBytes || Infinity) - (b.sizeBytes || Infinity))[0];
       if (source === "YouTube") check("audio track exists on YouTube", opts.some((o) => o.kind === "audio"));
@@ -145,15 +186,26 @@ async function main() {
         const diff = Math.abs(buf.length - smallest.sizeBytes);
         check("bytes match reported size", diff <= Math.max(4096, smallest.sizeBytes * 0.02), `${buf.length} vs ${smallest.sizeBytes} (diff ${diff})`);
       }
+
+      const mergePick = opts
+        .filter((o) => o.kind === "video" && o.mode === "merge" && o.hasAudio)
+        .sort((a, b) => (a.height || 1e9) - (b.height || 1e9))[0];
+      if (mergePick) {
+        const mp = await fetch(`${BASE}/api/download?t=${encodeURIComponent(mergePick.token)}&check=1`);
+        const mj = await mp.json().catch(() => null);
+        check(
+          "merged video+audio probe streams",
+          mp.ok && mj?.ok === true,
+          `${mergePick.label} ${mergePick.ext} ${mj?.contentType || mj?.error?.code || ""}`,
+        );
+      }
     }
   }
 
-  /* 6. interface served */
+  /* 6. source sanity: no local-file feature left behind */
   {
-    const html = await (await fetch(`${BASE}/`)).text();
-    check("interface loads", html.includes("Accesshere") && html.includes("/app.js"));
-    const js = await fetch(`${BASE}/app.js`);
-    check("app.js served", js.ok && (js.headers.get("content-type") || "").includes("javascript"));
+    const appText = await (await fetch(`${BASE}/app.js`)).text();
+    check("frontend uses separate download categories", ["Download Video", "Download Audio", "Download Post"].every((s) => appText.includes(s)));
   }
 
   summary();

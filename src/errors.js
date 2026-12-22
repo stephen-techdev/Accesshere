@@ -158,7 +158,7 @@ export const ERROR = {
     reason:
       "Accesshere is running on a serverless platform (Vercel). Serverless functions cannot execute the yt-dlp engine, and Vercel caps responses at 4.5 MB — far below any video — so media cannot be streamed from here.",
     hint:
-      "Deploy the included Dockerfile on Render, Railway, Fly.io or any VPS. The interface and the local-file tool work here; link downloads need a long-running Node host.",
+      "Deploy the included Dockerfile on Render, Railway, Fly.io or any VPS. The interface works here; link downloads need a long-running Node host.",
   },
   DOWNLOAD_TIMEOUT: {
     title: "The platform did not start sending the file",
@@ -194,7 +194,8 @@ const PATTERNS = [
   [/http error 403|forbidden/i, "FORBIDDEN"],
   [/requested format is not available|format .* not available/i, "FORMAT_GONE"],
   [/unable to download webpage|failed to resolve|getaddrinfo|connection|timed out|temporary failure|ssl/i, "NETWORK"],
-  [/no video formats|no formats|there are no|empty media|no media/i, "NO_MEDIA"],
+  [/unexpected content-type|no media|no video formats|no formats|there are no|empty media/i, "NO_MEDIA"],
+  [/there is no video in this post/i, "NO_MEDIA"],
 ];
 
 export function mapYtDlpError(stderr, fallback = "PARSE") {

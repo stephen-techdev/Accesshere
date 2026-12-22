@@ -1,8 +1,8 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveMedia, spawnDownload, engineInfo, formatBytes } from "./src/ytdlp.js";
-import { signToken, verifyToken } from "./src/tokens.js";
+import { resolveMedia, spawnDownload, spawnDirectImage, engineInfo, formatBytes } from "./src/ytdlp.js";
+import { signToken, verifyToken, sealSecret, openSecret } from "./src/tokens.js";
 import { makeError, mapYtDlpError } from "./src/errors.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -165,21 +165,26 @@ app.post("/api/resolve", rateLimit("resolve", 25, 10 * 60_000), async (req, res)
     return res.status(422).json({ ok: false, error: result.error, url: normalized.url });
   }
 
-  // Attach a signed token to every option. The token carries no CDN URL.
+  // Attach a signed token to every option. The token carries no readable CDN
+  // URL: direct image URLs and headers are sealed inside the token with AES-GCM.
   const data = { ...result.data, sourceUrl: normalized.url };
   data.items = data.items.map((item) => ({
     ...item,
-    options: item.options.map((opt) => ({
-      ...opt,
-      token: signToken({
+    options: item.options.map((opt) => {
+      const { directUrl, directHeaders, ...publicOpt } = opt;
+      const payload = {
         u: normalized.url,
         f: opt.formatId,
         e: opt.ext,
         n: opt.filename,
         k: opt.kind,
         h: opt.hls ? 1 : 0,
-      }),
-    })),
+        m: opt.mode || null,
+        p: item.playlistIndex || 0,
+      };
+      if (directUrl) payload.x = sealSecret({ u: directUrl, h: directHeaders || null });
+      return { ...publicOpt, token: signToken(payload) };
+    }),
   }));
 
   res.json({ ok: true, data });
@@ -232,14 +237,27 @@ app.get("/api/download", rateLimit("download", 60, 10 * 60_000), async (req, res
   const inline = req.query.inline === "1";
   const engine = await engineInfo();
 
+  let direct = null;
+  if (payload.x) {
+    direct = openSecret(payload.x);
+    if (!direct || !direct.u) {
+      return res.status(403).json({ ok: false, error: makeError("BAD_TOKEN") });
+    }
+  }
+
   let child;
   try {
-    child = spawnDownload({
-      url: payload.u,
-      formatId: payload.f,
-      hls: Boolean(payload.h),
-      ffmpeg: Boolean(engine.ffmpeg),
-    });
+    child = direct
+      ? spawnDirectImage({ url: direct.u, headers: direct.h || {}, ext })
+      : spawnDownload({
+          url: payload.u,
+          formatId: payload.f || null,
+          hls: Boolean(payload.h),
+          ffmpeg: Boolean(engine.ffmpeg),
+          mode: payload.m || null,
+          playlistIndex: Number(payload.p) || 0,
+          ext,
+        });
   } catch (err) {
     return res.status(500).json({ ok: false, error: makeError("ENGINE_MISSING", err?.message) });
   }

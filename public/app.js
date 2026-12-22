@@ -22,9 +22,6 @@
   const footEngine = $("#footEngine");
   const recentWrap = $("#recentWrap");
   const recentList = $("#recentList");
-  const localFiles = $("#localFiles");
-  const fileInput = $("#fileInput");
-  const dropZone = $("#dropZone");
   const toasts = $("#toasts");
 
   const RECENT_KEY = "accesshere.recent.v1";
@@ -33,7 +30,6 @@
   let busy = false;
   let lastUrl = "";
   let scanTimer = null;
-  let localUrls = [];
 
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -51,7 +47,6 @@
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
-    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>',
     arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
     ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg>',
     info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>',
@@ -130,7 +125,7 @@
       if (e.ytdlp) {
         enginePill.textContent = `yt-dlp ${e.ytdlp}`;
         enginePill.className = "pill pill-quiet";
-        enginePill.title = `Extractor ready${e.ffmpeg ? " · ffmpeg present" : " · ffmpeg not installed"}`;
+        enginePill.title = `Extractor ready${e.ffmpeg ? " · ffmpeg present (video+audio merge, MP3 audio)" : " · ffmpeg not installed (no merging or audio extraction)"}`;
       } else {
         enginePill.textContent = "engine missing";
         enginePill.className = "pill pill-warn";
@@ -149,62 +144,189 @@
 
   /* ---------------------------------------------------------------- render */
 
+  const PLAYABLE_VIDEO = new Set(["mp4", "m4v", "mov", "webm"]);
+  const MIME = {
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    mov: "video/quicktime",
+    webm: "video/webm",
+    m4a: "audio/mp4",
+    mp3: "audio/mpeg",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+    gif: "image/gif",
+  };
+
+  const CAT_DEFS = [
+    {
+      key: "video",
+      kind: "video",
+      heading: "Download Video",
+      sub: "Video file with picture",
+      icon: ICON.video,
+      fallbackReason: "The extractor returned no video stream for this link.",
+    },
+    {
+      key: "audio",
+      kind: "audio",
+      heading: "Download Audio",
+      sub: "Sound only — separate from the video",
+      icon: ICON.audio,
+      fallbackReason: "The extractor returned no audio stream for this link.",
+    },
+    {
+      key: "post",
+      kind: "image",
+      heading: "Download Post",
+      sub: "Photo / image from the post",
+      icon: ICON.image,
+      fallbackReason: "The extractor returned no photo or image for this link.",
+    },
+  ];
+
   function optionCard(opt) {
     const ico = opt.kind === "audio" ? ICON.audio : opt.kind === "image" ? ICON.image : ICON.video;
-    const parts = [String(opt.ext || "").toUpperCase()];
-    if (opt.sizeLabel) parts.push(opt.sizeLabel);
-    if (opt.videoCodec) parts.push(opt.videoCodec);
-    if (opt.audioCodec) parts.push(opt.audioCodec);
-    const noteHtml = opt.note ? ` · <span class="warn">${esc(opt.note)}</span>` : "";
+    const base = [];
+    if (opt.ext) base.push(String(opt.ext).toUpperCase());
+    if (opt.sizeLabel) base.push(opt.sizeLabel);
+    if (opt.videoCodec) base.push(opt.videoCodec);
+    if (opt.audioCodec) base.push(opt.audioCodec);
+    const noteWarn = opt.muted || /no sound|silent/i.test(opt.note || "");
+    let sub = base.map(esc).join(" · ");
+    if (opt.note) sub += `${sub ? " · " : ""}<span class="${noteWarn ? "warn" : "soft"}">${esc(opt.note)}</span>`;
+
     const flags = [];
     if (opt.recommended) flags.push('<span class="opt-flag">Best pick</span>');
-    if (opt.note) flags.push('<span class="opt-flag muted-flag">muted</span>');
-    const previewAttr = opt.kind === "image" ? ` data-preview="${esc(opt.token)}" title="Preview in a new tab"` : "";
+    if (opt.muted) flags.push('<span class="opt-flag muted-flag">Muted</span>');
+
+    const previewAttr =
+      opt.kind === "image" && opt.token
+        ? ` data-preview="${esc(opt.token)}" role="button" tabindex="0" title="Open image preview in a new tab"`
+        : "";
+    const label = opt.label || "File";
     return `
       <div class="opt ${opt.recommended ? "rec" : ""}">
         <span class="opt-kind ${esc(opt.kind)}"${previewAttr}>${ico}</span>
         <div class="opt-info">
-          <div class="opt-label">${esc(opt.label)} ${flags.join("")}</div>
-          <div class="opt-sub">${parts.map(esc).join(" · ")}${noteHtml}</div>
+          <div class="opt-label">${esc(label)} ${flags.join("")}</div>
+          <div class="opt-sub">${sub}</div>
         </div>
-        <button type="button" class="opt-btn" data-dl="${esc(opt.token)}" aria-label="Download ${esc(opt.label)}" title="Download ${esc(opt.filename)}">
-          ${ICON.down}
+        <button type="button" class="opt-btn" data-dl="${esc(opt.token)}" aria-label="Download ${esc(label)}" title="Download ${esc(opt.filename || label)}">
+          ${ICON.down}<span>Download</span>
         </button>
       </div>`;
   }
 
-  function optionList(options, muxedAvailable) {
-    let hint = "";
-    if (options.some((o) => o.kind === "video") && !muxedAvailable) {
-      hint = `
-        <div class="error-hint" style="margin: 0 0 12px">
-          ${ICON.bulb}
-          <div><b>Heads up:</b> this platform serves video and sound as separate streams for this post. Pick a video below and an audio track from the same list — or install <code>ffmpeg</code> on the server to offer one merged file.</div>
-        </div>`;
-    }
-    return `${hint}<div class="opt-list">${options.map(optionCard).join("")}</div>`;
+  function categoriesHtml(item) {
+    const options = Array.isArray(item.options) ? item.options : [];
+    const cats = item.categories || {};
+    return `<div class="cats">${CAT_DEFS.map((cat) => {
+      const opts = options.filter((o) => o.kind === cat.kind);
+      const meta = cats[cat.key] || {};
+      const available = opts.length > 0 && meta.available !== false;
+      const stateHtml = available
+        ? `<span class="cat-state ok">${opts.length} option${opts.length === 1 ? "" : "s"}</span>`
+        : '<span class="cat-state off">Not available</span>';
+      const body = available
+        ? `<div class="opt-list">${opts.map(optionCard).join("")}</div>`
+        : `<p class="cat-reason">${ICON.info}<span>${esc(meta.reason || cat.fallbackReason)}</span></p>`;
+      return `
+        <section class="cat cat-${cat.key}${available ? "" : " unavailable"}" aria-label="${esc(cat.heading)}">
+          <div class="cat-head">
+            <span class="cat-ico">${cat.icon}</span>
+            <div class="cat-label">
+              <h4>${esc(cat.heading)}</h4>
+              <span>${esc(cat.sub)}</span>
+            </div>
+            ${stateHtml}
+          </div>
+          ${body}
+        </section>`;
+    }).join("")}</div>`;
   }
 
   function metaLine(data, item) {
     const bits = [];
-    if (data.extractor) bits.push(`<span class="src"><i></i>${esc(data.extractor)}</span>`);
-    if (item && item.uploader) bits.push(`<span>${esc(item.uploader)}</span>`);
-    const dur = item?.duration ?? data.duration;
+    if (data?.extractor || item?.extractor) bits.push(`<span class="src"><i></i>${esc(data?.extractor || item?.extractor)}</span>`);
+    if (item?.uploader) bits.push(`<span>${esc(item.uploader)}</span>`);
+    const dur = item?.duration ?? data?.duration;
     if (dur) bits.push(`<span>${fmtDuration(dur)}</span>`);
-    if (data.isLive) bits.push('<span style="color:var(--amber)">● live</span>');
+    if (data?.isLive) bits.push('<span style="color:var(--amber)">● live</span>');
     return bits.join("");
+  }
+
+  function pickPlayableVideo(item) {
+    const vids = (item.options || []).filter(
+      (o) => o.kind === "video" && o.token && !o.hls && PLAYABLE_VIDEO.has(String(o.ext || "").toLowerCase()),
+    );
+    if (!vids.length) return null;
+    // Preview uses the lightest playable file (smallest resolution) so the
+    // preview does not stream a 4K file when a 360p/480p copy exists.
+    const bySize = [...vids].sort((a, b) => (a.height || 1e9) - (b.height || 1e9));
+    return bySize.find((o) => o.hasAudio) || bySize[0];
+  }
+
+  function pickImage(item) {
+    return (item.options || []).find((o) => o.kind === "image" && o.token) || null;
+  }
+
+  function imgTag(src, fallbackSrc, cls = "") {
+    const initial = src || fallbackSrc;
+    if (!initial) return "";
+    const fb = src && fallbackSrc ? ` data-fallback="${esc(fallbackSrc)}"` : "";
+    return `<img class="${esc(cls)}" src="${esc(initial)}"${fb} alt="" loading="lazy" referrerpolicy="no-referrer" />`;
+  }
+
+  function previewHtml(item) {
+    const video = pickPlayableVideo(item);
+    const image = pickImage(item);
+
+    if (video) {
+      const src = `${API}/api/download?t=${encodeURIComponent(video.token)}&inline=1`;
+      const poster = item.thumbnail ? ` poster="${esc(item.thumbnail)}"` : "";
+      return `
+        <div class="preview preview-video-wrap">
+          <video class="preview-video" controls preload="none" playsinline${poster}>
+            <source src="${esc(src)}" type="${esc(MIME[String(video.ext || "").toLowerCase()] || "video/mp4")}" />
+          </video>
+          <div class="preview-fallback" hidden>
+            ${imgTag(item.thumbnail, null, "preview-img")}
+            <p>Inline playback is not available for this link. <b>Download Video</b> below still works.</p>
+          </div>
+          <div class="preview-note"><span class="live-dot"></span> Actual video preview${video.label ? ` (${esc(video.label)})` : ""} — streamed on demand, nothing stored.</div>
+        </div>`;
+    }
+
+    if (image) {
+      const proxied = `${API}/api/download?t=${encodeURIComponent(image.token)}&inline=1`;
+      const src = item.thumbnail || proxied;
+      return `
+        <div class="preview preview-image">
+          ${imgTag(src, item.thumbnail ? proxied : null, "preview-img")}
+          <div class="preview-note"><span class="live-dot"></span> Preview of the post image — streamed on demand, nothing stored.</div>
+        </div>`;
+    }
+
+    if (item.thumbnail) {
+      return `
+        <div class="preview preview-image">
+          ${imgTag(item.thumbnail, null, "preview-img")}
+          <div class="preview-note"><span class="live-dot"></span> Preview image from the post.</div>
+        </div>`;
+    }
+
+    return "";
   }
 
   function renderSingle(data) {
     const item = data.items[0];
-    const thumb = item.thumbnail
-      ? `<div class="thumb"><img src="${esc(item.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><span class="play">${ICON.play}</span></div>`
-      : "";
     const url = data.sourceUrl || data.webpageUrl || "";
     stage.innerHTML = `
       <article class="card result fade-up">
+        ${previewHtml(item)}
         <div class="result-head">
-          ${thumb}
           <div class="meta">
             <h3>${esc(data.title || item.title || "Untitled")}</h3>
             <div class="meta-line">${metaLine(data, item)}</div>
@@ -217,34 +339,51 @@
         </div>
         <div class="options">
           <div class="options-title">
-            <h4>Available files</h4>
-            <span>${item.options.length} option${item.options.length === 1 ? "" : "s"} · streamed, not stored</span>
+            <h4>Choose what to download</h4>
+            <span>${esc(data.extractor || "source")} · streamed, not stored</span>
           </div>
-          ${optionList(item.options, item.muxedAvailable)}
+          ${categoriesHtml(item)}
         </div>
       </article>`;
   }
 
   function renderCollection(data) {
     const items = data.items
-      .map(
-        (item, i) => `
-        <div class="col-item">
-          <div class="col-thumb">${item.thumbnail ? `<img src="${esc(item.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</div>
-          <div class="col-body">
-            <div class="col-title">${esc(item.title || `Item ${i + 1}`)}</div>
-            ${optionList(item.options, item.muxedAvailable)}
-          </div>
-        </div>`,
-      )
+      .map((item, i) => {
+        const hasVideo = (item.options || []).some((o) => o.kind === "video");
+        const bits = [];
+        if (item.uploader) bits.push(item.uploader);
+        if (item.duration) bits.push(fmtDuration(item.duration));
+        const imageOpt = (item.options || []).find((o) => o.kind === "image" && o.token);
+        const proxied = imageOpt ? `${API}/api/download?t=${encodeURIComponent(imageOpt.token)}&inline=1` : "";
+        const thumbSrc = item.thumbnail || proxied;
+        const thumbFb = item.thumbnail && proxied ? ` data-fallback="${esc(proxied)}"` : "";
+        return `
+          <div class="col-item">
+            <div class="col-top">
+              <div class="col-thumb">
+                ${thumbSrc ? `<img src="${esc(thumbSrc)}"${thumbFb} alt="" loading="lazy" referrerpolicy="no-referrer" />` : ""}
+                ${hasVideo ? `<span class="col-play">${ICON.play}</span>` : ""}
+              </div>
+              <div class="col-meta">
+                <div class="col-title">${esc(item.title || `Item ${i + 1}`)}</div>
+                <div class="col-sub">${bits.length ? bits.map(esc).join(" · ") : `Item ${i + 1}`}</div>
+              </div>
+            </div>
+            ${categoriesHtml(item)}
+          </div>`;
+      })
       .join("");
 
     stage.innerHTML = `
       <article class="collection fade-up">
         <div class="card">
           <div class="col-head">
-            <h3>${esc(data.title || "Collection")}</h3>
-            <span class="pill pill-quiet">${data.count} items · ${esc(data.extractor || "")}</span>
+            <div>
+              <h3>${esc(data.title || "Collection")}</h3>
+              <div class="col-head-sub">Each item has its own Download Video, Download Audio and Download Post choices.</div>
+            </div>
+            <span class="pill pill-quiet">${esc(data.count)} items · ${esc(data.extractor || "")}</span>
           </div>
           ${items}
         </div>
@@ -278,7 +417,7 @@
         <div class="scan-top">
           <div class="scan-ring" aria-hidden="true"></div>
           <div>
-            <div class="scan-title">Reading the link</div>
+            <div class="scan-title">Searching the link</div>
             <div class="scan-step" id="scanStep">Starting…</div>
           </div>
         </div>
@@ -290,9 +429,9 @@
   function cycleScanSteps() {
     const steps = [
       "Contacting the platform…",
-      "Extracting media info…",
-      "Listing available formats and sizes…",
-      "Checking what can be streamed…",
+      "Finding the video, image and audio streams…",
+      "Reading available qualities and sizes…",
+      "Preparing the preview and download options…",
     ];
     let i = 0;
     const el = () => document.getElementById("scanStep");
@@ -314,7 +453,7 @@
   function setBusy(on) {
     busy = on;
     goBtn.disabled = on;
-    $(".btn-label", goBtn).textContent = on ? "Reading…" : "Get file";
+    $(".btn-label", goBtn).textContent = on ? "Searching…" : "Search link";
     form.classList.toggle("busy", on);
   }
 
@@ -387,8 +526,9 @@
   async function handleDownload(btn) {
     const token = btn.dataset.dl;
     if (!token || btn.classList.contains("busy")) return;
+    const original = btn.innerHTML;
     btn.classList.add("busy");
-    btn.innerHTML = ICON.spinner;
+    btn.innerHTML = `${ICON.spinner}<span>Starting…</span>`;
 
     try {
       // Probe first: the server only answers OK once the first byte of the
@@ -407,7 +547,7 @@
       toast("Network error while starting the download", "err");
     } finally {
       btn.classList.remove("busy");
-      btn.innerHTML = ICON.down;
+      btn.innerHTML = original;
     }
   }
 
@@ -456,6 +596,47 @@
     }
   });
 
+  stage.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const preview = e.target.closest("[data-preview]");
+    if (!preview) return;
+    e.preventDefault();
+    window.open(`${API}/api/download?t=${encodeURIComponent(preview.dataset.preview)}&inline=1`, "_blank", "noopener");
+  });
+
+  // Resource errors do not bubble; capture them for preview fallbacks.
+  stage.addEventListener(
+    "error",
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLImageElement && t.dataset.fallback) {
+        if (t.src !== t.dataset.fallback) {
+          const fallback = t.dataset.fallback;
+          delete t.dataset.fallback;
+          t.src = fallback;
+          return;
+        }
+        delete t.dataset.fallback;
+      }
+      if (t instanceof HTMLImageElement) {
+        t.style.visibility = "hidden";
+        return;
+      }
+      let vid = null;
+      if (t instanceof HTMLVideoElement) vid = t;
+      else if (t && t.tagName === "SOURCE" && t.parentElement instanceof HTMLVideoElement) vid = t.parentElement;
+      if (vid && vid.classList.contains("preview-video")) {
+        vid.style.display = "none";
+        const wrap = vid.closest(".preview");
+        const fb = wrap?.querySelector(".preview-fallback");
+        if (fb) fb.hidden = false;
+        const note = wrap?.querySelector(".preview-note");
+        if (note) note.style.display = "none";
+      }
+    },
+    true,
+  );
+
   /* ---------------------------------------------------------------- form */
 
   form.addEventListener("submit", (e) => {
@@ -494,66 +675,6 @@
     updateDetect();
     if (e.clipboardData.getData("text").length > 10) input.focus();
   });
-
-  /* ---------------------------------------------------------------- local files */
-
-  function fmtBytes(n) {
-    if (!Number.isFinite(n) || n <= 0) return "0 B";
-    const u = ["B", "KB", "MB", "GB"];
-    let i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
-  }
-
-  function addLocalFiles(fileList) {
-    const files = [...fileList];
-    if (!files.length) return;
-    for (const file of files) {
-      const url = URL.createObjectURL(file);
-      localUrls.push(url);
-      const row = document.createElement("div");
-      row.className = "lf";
-      row.innerHTML = `
-        <span class="lf-ico">${ICON.file}</span>
-        <div class="lf-info">
-          <div class="lf-name" title="${esc(file.name)}">${esc(file.name)}</div>
-          <div class="lf-size">${esc(fmtBytes(file.size))} · ${esc(file.type || "file")} · 0 bytes uploaded</div>
-        </div>
-        <a class="dl" href="${url}" download="${esc(file.name)}">${ICON.down} Download</a>`;
-      localFiles.prepend(row);
-    }
-    toast(`${files.length} file${files.length === 1 ? "" : "s"} ready — local links only`, "ok");
-    fileInput.value = "";
-  }
-
-  dropZone.addEventListener("click", () => fileInput.click());
-  dropZone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      fileInput.click();
-    }
-  });
-  fileInput.addEventListener("change", () => addLocalFiles(fileInput.files));
-
-  ["dragenter", "dragover"].forEach((ev) =>
-    dropZone.addEventListener(ev, (e) => {
-      e.preventDefault();
-      dropZone.classList.add("over");
-    }),
-  );
-  ["dragleave", "drop"].forEach((ev) =>
-    dropZone.addEventListener(ev, (e) => {
-      e.preventDefault();
-      dropZone.classList.remove("over");
-    }),
-  );
-  dropZone.addEventListener("drop", (e) => {
-    if (e.dataTransfer?.files?.length) addLocalFiles(e.dataTransfer.files);
-  });
-  // Stop the browser from navigating away when a file is dropped elsewhere.
-  ["dragover", "drop"].forEach((ev) =>
-    window.addEventListener(ev, (e) => e.preventDefault()),
-  );
 
   /* ---------------------------------------------------------------- recent */
 
@@ -622,10 +743,6 @@
     const pad = (n) => String(n).padStart(2, "0");
     return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
   }
-
-  window.addEventListener("beforeunload", () => {
-    for (const u of localUrls) URL.revokeObjectURL(u);
-  });
 
   /* ---------------------------------------------------------------- boot */
 
