@@ -39,6 +39,7 @@ Environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
+| `HOST` | `0.0.0.0` | Bind address (`127.0.0.1` for the local host daemon, which is exposed through a tunnel) |
 | `ACCESSHERE_SECRET` | random per boot | HMAC key for download tokens (also derives the AES-GCM sealing key) |
 | `ACCESSHERE_PYTHON` | `python` (win) / `python3` | Python interpreter that has `yt_dlp` |
 
@@ -60,15 +61,65 @@ Errors have the shape:
 
 ## Deploy
 
-### Vercel — static frontend (wired to the Render backend)
+### Current live setup — local PC backend + Cloudflare Quick Tunnel
+
+The Vercel frontend (<https://accesshere-stephen08.vercel.app>) is static; the
+full Node backend runs on a Windows PC on a residential connection and is
+exposed through a free Cloudflare Quick Tunnel. Residential IPs are not blocked
+by YouTube/Instagram the way Render's datacenter IPs are.
+
+`scripts/host.mjs` is the local host daemon. It:
+
+- starts `server.js` bound to `127.0.0.1:3111` with `ffmpeg.exe` / `ffprobe.exe`
+  from `%LOCALAPPDATA%\Programs\Accesshere` added to `PATH`
+- starts `cloudflared.exe tunnel --no-autoupdate --url http://127.0.0.1:3111`
+- parses the current `https://<random>.trycloudflare.com` URL, verifies
+  `/api/status` through it, writes it into `public/config.js`
+  (`// local-tunnel-url` marker), commits that single file and pushes `main`
+- restarts `server.js` / `cloudflared.exe` automatically if either exits, and
+  updates the config again whenever the Quick Tunnel URL changes
+
+Vercel's Git integration auto-deploys the config commit, so the stable frontend
+URL always follows the current tunnel URL. `public/config.js` only uses the
+tunnel URL on `*.vercel.app` hosts; locally the frontend calls same-origin.
+
+Windows persistence:
+
+- `%LOCALAPPDATA%\Programs\Accesshere\` holds `cloudflared.exe`, `ffmpeg.exe`,
+  `ffprobe.exe`, `start-host.vbs`, `status.json` and rotating `logs/`
+- `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Accesshere Host.lnk`
+  launches `start-host.vbs` at logon (hidden window)
+
+Run it manually from the repo instead:
+
+```powershell
+node scripts/host.mjs
+# status: %LOCALAPPDATA%\Programs\Accesshere\status.json
+```
+
+Caveats of Option 1:
+
+- The PC must stay powered on, connected and logged in; if it sleeps or loses
+  connectivity the backend is unreachable until it comes back.
+- Quick Tunnel URLs are random per `cloudflared` start (`trycloudflare.com`);
+  the daemon re-publishes a new URL automatically, which means a short gap
+  while Cloudflare/Vercel pick up the change. The Vercel site URL itself stays
+  stable.
+- A truly fixed backend hostname needs a Cloudflare named tunnel on a domain
+  managed by Cloudflare (the account currently has no domain attached) or an
+  ngrok static domain, both requiring account/domain setup. With a Cloudflare
+  named tunnel, `cloudflared` can run with a token and no config commit is
+  needed.
+
+### Vercel — static frontend
 
 Live frontend: <https://accesshere-stephen08.vercel.app>
 
-Vercel hosts only the static interface (`public/`). `public/config.js` points the
-browser at the full Node backend (<https://accesshere.onrender.com>) whenever
-the page is served from a `*.vercel.app` host, so paste-a-link previews and
-downloads work from the Vercel URL as well. On every other host the API stays
-same-origin.
+Vercel hosts only the static interface (`public/`). `public/config.js` points
+browsers on a `*.vercel.app` host at the full Node backend — currently the
+local Quick Tunnel URL above (it previously pointed at
+<https://accesshere.onrender.com>) — so paste-a-link previews and downloads
+work from the Vercel URL. On every other host the API stays same-origin.
 
 Vercel's own serverless functions **cannot** run the downloader:
 
@@ -77,10 +128,9 @@ Vercel's own serverless functions **cannot** run the downloader:
 3. Datacenter IPs are routinely blocked by YouTube/Instagram bot checks.
 
 Direct calls to `/api/*` on Vercel therefore still answer with error code
-`DEPLOY_UNSUPPORTED`, explaining why. The interface itself works there; link
-downloads need the Render backend.
+`DEPLOY_UNSUPPORTED`, explaining why. The interface itself works there.
 
-### Docker backend on Render (streams downloads)
+### Docker backend on Render (alternative long-running host)
 
 Live backend: <https://accesshere.onrender.com>
 
