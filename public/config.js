@@ -9,6 +9,6 @@
 (() => {
   const host = location.hostname;
   const isVercel = /\.vercel\.app$/i.test(host);
-  const LOCAL_TUNNEL = "https://accesshere.onrender.com"; // local-tunnel-url
+  const LOCAL_TUNNEL = "https://div-wake-consultancy-char.trycloudflare.com"; // local-tunnel-url
   window.ACCESSHERE_API = window.ACCESSHERE_API || (isVercel ? LOCAL_TUNNEL : "");
 })();
