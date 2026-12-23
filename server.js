@@ -7,6 +7,7 @@ import { makeError, mapYtDlpError } from "./src/errors.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || "0.0.0.0";
 const isVercel = Boolean(process.env.VERCEL);
 
 const app = express();
@@ -369,10 +370,10 @@ const isMain =
 
 if (isMain) {
   const engine = await engineInfo();
-  app.listen(PORT, () => {
+  app.listen(PORT, HOST, () => {
     console.log("");
     console.log("  Accesshere");
-    console.log(`  http://localhost:${PORT}`);
+    console.log(`  http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
     console.log("");
     console.log(`  yt-dlp   ${engine.ytdlp || "NOT FOUND  ->  python -m pip install --upgrade yt-dlp"}`);
     console.log(`  ffmpeg   ${engine.ffmpeg || "not installed (single-file formats only)"}`);
