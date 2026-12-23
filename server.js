@@ -8,15 +8,14 @@ import { makeError, mapYtDlpError } from "./src/errors.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
-const isVercel = Boolean(process.env.VERCEL);
 
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", true);
 
-// The interface can be hosted on another origin (the Vercel frontend calls
-// this Node backend on Render). The API is public and every download link is
-// signed, so open CORS is safe and keeps browser fetches working.
+// The interface can be hosted on another origin (Cloudflare Workers relays
+// /api/* here through the host daemon). The API is public and every download
+// link is signed, so open CORS is safe and keeps browser fetches working.
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
@@ -118,19 +117,6 @@ function normalizeUrl(raw) {
 /* ------------------------------------------------------------------ */
 
 app.get("/api/status", async (_req, res) => {
-  if (isVercel) {
-    return res.json({
-      ok: true,
-      name: "Accesshere",
-      version: "1.0.0",
-      engine: { ytdlp: null, ffmpeg: null, python: null, mergeSupported: false },
-      deployment: "vercel",
-      deploymentNote:
-        "Vercel serverless cannot run yt-dlp or stream responses above 4.5 MB. Deploy the included Dockerfile on Render / Fly.io / Railway / a VPS for link downloads.",
-      storage: "none",
-      limits: { resolvePerWindow: 25, downloadPerWindow: 60, tokenMinutes: 30 },
-    });
-  }
   const engine = await engineInfo();
   res.json({
     ok: true,
@@ -144,7 +130,6 @@ app.get("/api/status", async (_req, res) => {
 });
 
 app.post("/api/resolve", rateLimit("resolve", 25, 10 * 60_000), async (req, res) => {
-  if (isVercel) return res.status(422).json({ ok: false, error: makeError("DEPLOY_UNSUPPORTED") });
   const normalized = normalizeUrl(req.body?.url);
   if (!normalized.ok) {
     return res.status(normalized.code === "NO_URL" ? 400 : 422).json({
@@ -225,8 +210,6 @@ function contentDisposition(filename, inline) {
 }
 
 app.get("/api/download", rateLimit("download", 60, 10 * 60_000), async (req, res) => {
-  if (isVercel) return res.status(422).json({ ok: false, error: makeError("DEPLOY_UNSUPPORTED") });
-
   const payload = verifyToken(req.query.t);
   if (!payload) {
     return res.status(403).json({ ok: false, error: makeError("BAD_TOKEN") });
@@ -362,22 +345,14 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ ok: false, error });
 });
 
-// Vercel's Node runtime imports this module as a handler - never listen there.
-export default app;
-
-const isMain =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isMain) {
-  const engine = await engineInfo();
-  app.listen(PORT, HOST, () => {
-    console.log("");
-    console.log("  Accesshere");
-    console.log(`  http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
-    console.log("");
-    console.log(`  yt-dlp   ${engine.ytdlp || "NOT FOUND  ->  python -m pip install --upgrade yt-dlp"}`);
-    console.log(`  ffmpeg   ${engine.ffmpeg || "not installed (single-file formats only)"}`);
-    console.log(`  storage  none - downloads stream straight through`);
-    console.log("");
-  });
-}
+const engine = await engineInfo();
+app.listen(PORT, HOST, () => {
+  console.log("");
+  console.log("  Accesshere");
+  console.log(`  http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
+  console.log("");
+  console.log(`  yt-dlp   ${engine.ytdlp || "NOT FOUND  ->  python -m pip install --upgrade yt-dlp"}`);
+  console.log(`  ffmpeg   ${engine.ffmpeg || "not installed (single-file formats only)"}`);
+  console.log(`  storage  none - downloads stream straight through`);
+  console.log("");
+});

@@ -153,13 +153,6 @@ export const ERROR = {
     reason: "The yt-dlp Python module was not found on this machine.",
     hint: "Run: python -m pip install --upgrade yt-dlp",
   },
-  DEPLOY_UNSUPPORTED: {
-    title: "This host cannot run the extractor",
-    reason:
-      "Accesshere is running on a serverless platform (Vercel). Serverless functions cannot execute the yt-dlp engine, and Vercel caps responses at 4.5 MB — far below any video — so media cannot be streamed from here.",
-    hint:
-      "Deploy the included Dockerfile on Render, Railway, Fly.io or any VPS. The interface works here; link downloads need a long-running Node host.",
-  },
   DOWNLOAD_TIMEOUT: {
     title: "The platform did not start sending the file",
     reason: "The extractor waited for the first byte of media too long and was stopped.",

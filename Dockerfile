@@ -1,6 +1,4 @@
-# Accesshere — real deployment (Render, Railway, Fly.io, any VPS)
-# Vercel cannot run this image's job: serverless caps responses at 4.5 MB and
-# has no persistent Python/yt-dlp runtime.
+# Accesshere — alternative deployment on any long-running host (Docker / VPS)
 FROM node:22-bookworm-slim
 
 # python3 + pip for yt-dlp, ffmpeg for optional video+audio muxing.
@@ -16,7 +14,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-COPY server.js vercel.json ./
+COPY server.js ./
 COPY src ./src
 COPY public ./public
 

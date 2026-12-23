@@ -77,11 +77,8 @@ async function main() {
     );
   }
 
-  if (s.deployment === "vercel") {
-    console.log("\nThis is the Vercel deployment: link downloads are expected to be refused with DEPLOY_UNSUPPORTED.");
-    const v = await resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-    check("vercel returns explicit DEPLOY_UNSUPPORTED", v.status === 422 && v.error?.code === "DEPLOY_UNSUPPORTED", v.error?.title);
-    return summary();
+  if (s.deployment === "workers-relay") {
+    console.log("\nThis is the Cloudflare Worker relay: /api/* is forwarded to the local PC backend.");
   }
 
   check("extractor installed", Boolean(s.engine?.ytdlp), s.engine?.ytdlp || "run: python -m pip install -U yt-dlp");

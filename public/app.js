@@ -4,10 +4,9 @@
 (() => {
   "use strict";
 
-  // Base URL of the backend API. Empty on the Node host (same origin);
-  // on Vercel it points at the current local tunnel published in config.js.
-  let API = String(window.ACCESSHERE_API || "").replace(/\/+$/, "");
-  const IS_VERCEL = /\.vercel\.app$/i.test(location.hostname);
+  // Base URL of the backend API. Empty means same-origin: the Node host serves
+  // both locally, and the Cloudflare Worker relays /api/* to the local PC.
+  const API = String(window.ACCESSHERE_API || "").replace(/\/+$/, "");
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -135,30 +134,13 @@
     return ctrl.signal;
   }
 
-  // On Vercel the backend URL lives in /config.js and is republished whenever
-  // the local tunnel reconnects. Re-read it before an engine start attempt so
-  // an already-open tab can follow a new tunnel URL without a page reload.
-  async function refreshApiBase() {
-    if (!IS_VERCEL) return;
-    try {
-      const r = await fetch(`/config.js?cb=${Date.now()}`, { cache: "no-store", signal: timeoutSignal(5000) });
-      if (!r.ok) return;
-      const text = await r.text();
-      const m = text.match(/const LOCAL_TUNNEL\s*=\s*"([^"]+)"/);
-      if (!m) return;
-      const u = new URL(m[1]);
-      if (u.protocol === "https:" || u.protocol === "http:") API = u.origin;
-    } catch {}
-  }
-
   function describeError(err) {
     if (!err) return "network error";
     if (err.name === "TimeoutError" || err.name === "AbortError") return "request timed out";
     return String(err.message || err).slice(0, 160);
   }
 
-  async function fetchStatus({ refresh = false, timeoutMs = 8000 } = {}) {
-    if (refresh) await refreshApiBase();
+  async function fetchStatus({ timeoutMs = 8000 } = {}) {
     const r = await fetch(`${API}/api/status`, { cache: "no-store", signal: timeoutSignal(timeoutMs) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok) {
@@ -243,7 +225,7 @@
   async function initEngine() {
     setEngineState("checking");
     try {
-      const j = await fetchStatus({ refresh: true });
+      const j = await fetchStatus();
       const e = applyStatus(j);
       if (!e.ytdlp) {
         setEngineState("error", { title: "Engine missing", sub: "The backend is online but yt-dlp is not installed on it." });
@@ -268,7 +250,7 @@
 
     while (run === engineRun && Date.now() - startedAt < limitMs) {
       try {
-        const j = await fetchStatus({ refresh: true, timeoutMs: 7000 });
+        const j = await fetchStatus({ timeoutMs: 7000 });
         if (run !== engineRun) return false;
         const e = applyStatus(j);
         if (!e.ytdlp) {
@@ -660,7 +642,7 @@
         {
           code: "ENGINE_OFFLINE",
           title: "Engine stopped responding",
-          reason: "The downloader backend did not answer. The tunnel may be reconnecting or the engine may have stopped.",
+          reason: "The downloader backend did not answer. The relay may be reconnecting or the engine may have stopped.",
           hint: "Press Retry to start the engine again. If your PC is off or asleep, turn it on first.",
           detail: describeError(err),
           retry: true,
