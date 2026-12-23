@@ -5,8 +5,9 @@
   "use strict";
 
   // Base URL of the backend API. Empty on the Node host (same origin);
-  // the Render backend when this interface is served statically from Vercel.
-  const API = String(window.ACCESSHERE_API || "").replace(/\/+$/, "");
+  // on Vercel it points at the current local tunnel published in config.js.
+  let API = String(window.ACCESSHERE_API || "").replace(/\/+$/, "");
+  const IS_VERCEL = /\.vercel\.app$/i.test(location.hostname);
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -19,6 +20,12 @@
   const detected = $("#detected");
   const platforms = $("#platforms");
   const enginePill = $("#enginePill");
+  const engineBar = $("#engineBar");
+  const engineTitle = $("#engineTitle");
+  const engineSub = $("#engineSub");
+  const engineBtn = $("#engineBtn");
+  const engineBtnIco = $("#engineBtnIco");
+  const engineBtnLabel = $("#engineBtnLabel");
   const footEngine = $("#footEngine");
   const recentWrap = $("#recentWrap");
   const recentList = $("#recentList");
@@ -30,6 +37,9 @@
   let busy = false;
   let lastUrl = "";
   let scanTimer = null;
+  let engineState = "checking";
+  let engineData = null;
+  let engineRun = 0;
 
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,6 +58,7 @@
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
     arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
+    power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/></svg>',
     ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg>',
     info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5Z"/></svg>',
@@ -117,29 +128,174 @@
 
   /* ---------------------------------------------------------------- status */
 
-  async function loadStatus() {
+  function timeoutSignal(ms) {
+    if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(ms);
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), ms);
+    return ctrl.signal;
+  }
+
+  // On Vercel the backend URL lives in /config.js and is republished whenever
+  // the local tunnel reconnects. Re-read it before an engine start attempt so
+  // an already-open tab can follow a new tunnel URL without a page reload.
+  async function refreshApiBase() {
+    if (!IS_VERCEL) return;
     try {
-      const r = await fetch(`${API}/api/status`, { cache: "no-store" });
-      const j = await r.json();
-      const e = j.engine || {};
-      if (e.ytdlp) {
-        enginePill.textContent = `yt-dlp ${e.ytdlp}`;
-        enginePill.className = "pill pill-quiet";
-        enginePill.title = `Extractor ready${e.ffmpeg ? " · ffmpeg present (video+audio merge, MP3 audio)" : " · ffmpeg not installed (no merging or audio extraction)"}`;
-      } else {
-        enginePill.textContent = "engine missing";
-        enginePill.className = "pill pill-warn";
-        enginePill.title = "yt-dlp is not installed on this server. Run: python -m pip install --upgrade yt-dlp";
-      }
-      footEngine.textContent = `engine: ${e.ytdlp ? `yt-dlp ${e.ytdlp}` : "not installed"} · ffmpeg: ${e.ffmpeg ? "present" : "absent"}`;
-      if (j.deploymentNote) {
-        enginePill.title = j.deploymentNote;
-      }
-    } catch {
-      enginePill.textContent = "server offline";
-      enginePill.className = "pill pill-warn";
-      footEngine.textContent = "engine: unreachable";
+      const r = await fetch(`/config.js?cb=${Date.now()}`, { cache: "no-store", signal: timeoutSignal(5000) });
+      if (!r.ok) return;
+      const text = await r.text();
+      const m = text.match(/const LOCAL_TUNNEL\s*=\s*"([^"]+)"/);
+      if (!m) return;
+      const u = new URL(m[1]);
+      if (u.protocol === "https:" || u.protocol === "http:") API = u.origin;
+    } catch {}
+  }
+
+  function describeError(err) {
+    if (!err) return "network error";
+    if (err.name === "TimeoutError" || err.name === "AbortError") return "request timed out";
+    return String(err.message || err).slice(0, 160);
+  }
+
+  async function fetchStatus({ refresh = false, timeoutMs = 8000 } = {}) {
+    if (refresh) await refreshApiBase();
+    const r = await fetch(`${API}/api/status`, { cache: "no-store", signal: timeoutSignal(timeoutMs) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok) {
+      const reason = j?.error?.title || `HTTP ${r.status}`;
+      const err = new Error(reason);
+      err.httpStatus = r.status;
+      throw err;
     }
+    return j;
+  }
+
+  function applyStatus(j) {
+    const e = j.engine || {};
+    if (e.ytdlp) {
+      enginePill.textContent = `yt-dlp ${e.ytdlp}`;
+      enginePill.className = "pill pill-quiet";
+      enginePill.title = `Extractor ready${e.ffmpeg ? " · ffmpeg present (video+audio merge, MP3 audio)" : " · ffmpeg not installed (no merging or audio extraction)"}`;
+    } else {
+      enginePill.textContent = "engine missing";
+      enginePill.className = "pill pill-warn";
+      enginePill.title = "yt-dlp is not installed on this server. Run: python -m pip install --upgrade yt-dlp";
+    }
+    footEngine.textContent = `engine: ${e.ytdlp ? `yt-dlp ${e.ytdlp}` : "not installed"} · ffmpeg: ${e.ffmpeg ? "present" : "absent"}`;
+    if (j.deploymentNote) enginePill.title = j.deploymentNote;
+    return e;
+  }
+
+  function setOfflinePill() {
+    enginePill.textContent = "server offline";
+    enginePill.className = "pill pill-warn";
+    enginePill.title = "The downloader engine is not responding.";
+    footEngine.textContent = "engine: unreachable";
+  }
+
+  function setEngineState(state, { engine = null, detail = "", title = "", sub = "" } = {}) {
+    engineState = state;
+    engineBar.dataset.state = state;
+    const ready = state === "ready";
+    const busyState = state === "checking" || state === "starting";
+
+    if (state === "ready") {
+      const e = engine || engineData?.engine || {};
+      engineTitle.textContent = "Engine ready";
+      engineSub.textContent = `yt-dlp ${e.ytdlp || "installed"} · ${e.ffmpeg ? "ffmpeg ready" : "ffmpeg missing"} — paste any link below.`;
+      engineBtnLabel.textContent = "Engine ready";
+      engineBtnIco.innerHTML = ICON.ok;
+    } else if (state === "starting") {
+      engineTitle.textContent = "Starting engine…";
+      engineSub.textContent = sub || "Waiting for the backend to respond. This can take up to 60 seconds.";
+      engineBtnLabel.textContent = "Starting…";
+      engineBtnIco.innerHTML = ICON.spinner;
+    } else if (state === "checking") {
+      engineTitle.textContent = "Checking engine…";
+      engineSub.textContent = "Connecting to the downloader engine.";
+      engineBtnLabel.textContent = "Please wait";
+      engineBtnIco.innerHTML = ICON.spinner;
+    } else if (state === "offline") {
+      engineTitle.textContent = title || "Engine is off";
+      engineSub.textContent = sub || `No response from the backend${detail ? ` (${detail})` : ""}. Press Start engine to try again.`;
+      engineBtnLabel.textContent = "Start engine";
+      engineBtnIco.innerHTML = ICON.power;
+    } else {
+      engineTitle.textContent = title || "Engine did not start";
+      engineSub.textContent = sub || `The engine could not be reached${detail ? ` (${detail})` : ""}.`;
+      engineBtnLabel.textContent = "Retry start";
+      engineBtnIco.innerHTML = ICON.power;
+    }
+
+    engineBtn.disabled = ready || busyState;
+    engineBtn.classList.toggle("spinning", busyState);
+    input.disabled = !ready;
+    pasteBtn.disabled = !ready;
+    goBtn.disabled = !ready || busy;
+    form.classList.toggle("locked", !ready);
+    input.placeholder = ready
+      ? "Paste a reel, video, post or image link…"
+      : busyState
+        ? "Starting engine…"
+        : "Start the engine, then paste a link…";
+  }
+
+  async function initEngine() {
+    setEngineState("checking");
+    try {
+      const j = await fetchStatus({ refresh: true });
+      const e = applyStatus(j);
+      if (!e.ytdlp) {
+        setEngineState("error", { title: "Engine missing", sub: "The backend is online but yt-dlp is not installed on it." });
+        return;
+      }
+      engineData = j;
+      setEngineState("ready", { engine: e });
+      input.focus({ preventScroll: true });
+    } catch (err) {
+      setOfflinePill();
+      setEngineState("offline", { detail: describeError(err) });
+    }
+  }
+
+  async function startEngine() {
+    if (engineState === "starting" || engineState === "ready") return engineState === "ready";
+    const run = ++engineRun;
+    const startedAt = Date.now();
+    const limitMs = 60000;
+    let lastReason = "";
+    setEngineState("starting");
+
+    while (run === engineRun && Date.now() - startedAt < limitMs) {
+      try {
+        const j = await fetchStatus({ refresh: true, timeoutMs: 7000 });
+        if (run !== engineRun) return false;
+        const e = applyStatus(j);
+        if (!e.ytdlp) {
+          engineData = null;
+          setEngineState("error", { title: "Engine missing", sub: "The backend is online, but yt-dlp is not installed on it." });
+          return false;
+        }
+        engineData = j;
+        setEngineState("ready", { engine: e });
+        toast("Engine started — paste a link to get your file", "ok");
+        input.focus({ preventScroll: true });
+        return true;
+      } catch (err) {
+        lastReason = describeError(err);
+        if (run !== engineRun) return false;
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        engineSub.textContent = `Waiting for the engine… ${secs}s${lastReason ? ` (${lastReason})` : ""}`;
+      }
+      await new Promise((res) => setTimeout(res, 1800));
+    }
+    if (run !== engineRun) return false;
+    setOfflinePill();
+    setEngineState("error", {
+      title: "Engine did not start",
+      sub: `No response after 60s${lastReason ? ` (${lastReason})` : ""}. If your PC is off or asleep, turn it on first, then retry.`,
+    });
+    return false;
   }
 
   /* ---------------------------------------------------------------- render */
@@ -452,7 +608,7 @@
 
   function setBusy(on) {
     busy = on;
-    goBtn.disabled = on;
+    goBtn.disabled = on || engineState !== "ready";
     $(".btn-label", goBtn).textContent = on ? "Searching…" : "Search link";
     form.classList.toggle("busy", on);
   }
@@ -465,6 +621,10 @@
       return;
     }
     if (busy) return;
+    if (engineState !== "ready") {
+      toast("Start the engine first", "info");
+      return;
+    }
     lastUrl = url;
     setBusy(true);
     renderLoading();
@@ -481,6 +641,10 @@
       stopScan();
 
       if (!res.ok || !json?.ok) {
+        if ([502, 503, 530].includes(res.status)) {
+          setOfflinePill();
+          if (engineState === "ready") setEngineState("offline", { detail: `HTTP ${res.status}` });
+        }
         const error = json?.error || { code: "UNKNOWN", title: "Request failed", reason: `Server answered HTTP ${res.status}.` };
         renderError(error, url, res.status);
         return;
@@ -488,16 +652,17 @@
       if (json.data.kind === "collection") renderCollection(json.data);
       else renderSingle(json.data);
       saveRecent(url, json.data.title);
-    } catch {
+    } catch (err) {
       stopScan();
+      setOfflinePill();
+      if (engineState === "ready") setEngineState("offline", { detail: describeError(err) });
       renderError(
         {
-          code: "OFFLINE",
-          title: "Cannot reach Accesshere",
-          reason: API
-            ? "The downloader backend is not responding. Free instances sleep after inactivity, so the first request can take up to a minute."
-            : "The page loaded but the local server is no longer responding.",
-          hint: API ? "Wait a few seconds and hit Retry." : "Make sure `npm start` is still running, then retry.",
+          code: "ENGINE_OFFLINE",
+          title: "Engine stopped responding",
+          reason: "The downloader backend did not answer. The tunnel may be reconnecting or the engine may have stopped.",
+          hint: "Press Retry to start the engine again. If your PC is off or asleep, turn it on first.",
+          detail: describeError(err),
           retry: true,
         },
         url,
@@ -584,7 +749,14 @@
       return;
     }
 
-    if (e.target.closest("[data-retry]")) return submit(lastUrl);
+    if (e.target.closest("[data-retry]")) {
+      (async () => {
+        if (engineState === "ready") return submit(lastUrl);
+        const ok = await startEngine();
+        if (ok && lastUrl) submit(lastUrl);
+      })();
+      return;
+    }
 
     const copy = e.target.closest("[data-copy]");
     if (copy) {
@@ -638,6 +810,10 @@
   );
 
   /* ---------------------------------------------------------------- form */
+
+  engineBtn.addEventListener("click", () => {
+    startEngine();
+  });
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -746,7 +922,6 @@
 
   /* ---------------------------------------------------------------- boot */
 
-  loadStatus();
+  initEngine();
   renderRecent();
-  input.focus({ preventScroll: true });
 })();

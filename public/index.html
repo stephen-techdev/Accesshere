@@ -46,6 +46,22 @@
         options. No account. No storage.
       </p>
 
+      <div class="engine-bar" id="engineBar" data-state="checking" aria-live="polite">
+        <div class="engine-info">
+          <span class="engine-orb" aria-hidden="true"></span>
+          <div class="engine-copy">
+            <strong id="engineTitle">Checking engine…</strong>
+            <span id="engineSub">Connecting to the downloader engine.</span>
+          </div>
+        </div>
+        <button type="button" class="btn-engine spinning" id="engineBtn" disabled>
+          <span class="btn-engine-ico" id="engineBtnIco" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9" /></svg>
+          </span>
+          <span id="engineBtnLabel">Please wait</span>
+        </button>
+      </div>
+
       <form id="linkForm" class="composer" autocomplete="off" novalidate>
         <label class="sr-only" for="urlInput">Media link</label>
         <div class="input-shell" id="inputShell">

@@ -17,6 +17,7 @@ If a link cannot be fetched at all, Accesshere says **why** using a specific rea
 - Multi-item posts (e.g. Instagram carousels, mixed photo+video carousels) are shown item by item, each with its own video / audio / post choices
 - One-click download with a signed, 30-minute token; CDN links are sealed inside tokens (AES-GCM) and never exposed or stored
 - Recent links kept only in `localStorage` in your browser
+- **Start engine** control above the link box: the page checks the backend on load, and if it is not answering yet the link box stays locked with a **Start engine** button that retries for up to 60 seconds (re-reading `/config.js` on Vercel so it follows a new tunnel URL). Once the engine answers, the box unlocks and you can paste a link
 - Per-IP rate limiting, SSRF guard (blocks localhost/private ranges)
 - Streams download with `Content-Disposition: attachment`; cancelling stops the upstream transfer
 - Works without `ffmpeg`; install it on the host for video+audio merging and MP3 audio extraction

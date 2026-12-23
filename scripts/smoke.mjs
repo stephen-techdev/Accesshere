@@ -71,6 +71,10 @@ async function main() {
       "interface offers video / audio / post downloads",
       /Download Video/.test(js) && /Download Audio/.test(js) && /Download Post/.test(js),
     );
+    check(
+      "interface has an engine start button and locks the composer until ready",
+      html.includes('id="engineBtn"') && html.includes('id="engineBar"') && /Start engine/.test(js) && /locked/.test(js),
+    );
   }
 
   if (s.deployment === "vercel") {
